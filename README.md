@@ -1,51 +1,76 @@
-# RiskLens: Real-Time UPI Fraud Detection & Risk Analytics Platform 
+# RiskLens: Real-Time UPI Fraud Monitoring Platform 
 
-A real-time upi fraud detection system that combines machine learning, Kafka streaming, and risk-based decision-making to analyze financial transactions and flag potentially fraudulent activity.
+## Overview
+
+RiskLens scores UPI transactions as they arrive and returns one of three decisions: **ALLOW**, **REVIEW** or **BLOCK**. It covers the path from data generation and model training to streaming, an API, a live dashboard and drift monitoring.
 
 ## Here is the demo of RiskLens Dashboard
 https://github.com/user-attachments/assets/0deffa6c-4859-4e9e-bd49-dd2a67a1b936
 
-## Overview
+## Key features
 
-This project simulates a real-time transaction monitoring pipeline. Incoming transactions are ingested through FastAPI, streamed through Apache Kafka, and analyzed using three machine learning models. A risk engine combines model predictions and contextual signals to determine whether a transaction should be allowed, reviewed, or blocked.
+- Real-time transaction streaming with Kafka
+- XGBoost fraud model, plus a second XGBoost model that suggests the fraud scenario
+- Simple, explainable decision rules
+- FastAPI endpoint for submitting transactions
+- Live Streamlit dashboard with a transaction inspector
+- Data quality and drift reports with Evidently
+- Docker Compose setup
 
-The platform also includes a Streamlit dashboard for monitoring transaction activity and Evidently AI for detecting changes in production data.
+## How it works
 
-## Key Features
+```
+Producer / API → Kafka → Consumer → Features → Models → Risk engine
+                                        │                   │
+                                        └──── SQLite ←──────┤
+                                                 │          └→ Kafka: tx-approved, tx-review, tx-blocked
+                                                 └→ Dashboard and drift monitoring
+```
 
-* **Real-time transaction ingestion:** FastAPI validates incoming transactions and publishes them to Kafka.
-* **Fraud detection:** An XGBoost classifier estimates the probability of fraud.
-* **Fraud scenario classification:** A second XGBoost model identifies potential fraud scenarios.
-* **Anomaly detection:** Isolation Forest identifies unusual transaction patterns.
-* **Risk-based decisions:** A custom risk engine combines model outputs and contextual signals to assign risk scores and recommend actions.
-* **Transaction logging:** SQLite stores transaction records, predictions, risk scores, and decisions.
-* **Interactive dashboard:** Streamlit displays transaction activity, risk assessments, and fraud-related insights.
-* **Data drift monitoring:** Evidently AI helps identify changes in production data distributions.
-* **Containerization and CI/CD:** Docker and GitHub Actions support reproducability and automated checks.
+1. A transaction is published to the `transactions` topic.
+2. The consumer builds features using the user's earlier transactions.
+3. The fraud model produces a score from 0 to 1.
+4. If the score reaches the review threshold, the scenario model suggests one of: velocity abuse, suspicious device, account takeover or unusual amount.
+5. The risk engine decides:
 
-## How It Works? 
+| Decision | Rule |
+|---|---|
+| BLOCK | Fraud score ≥ 0.75 |
+| REVIEW | Fraud score ≥ 0.35, or an amount ≥ ₹25,000 with a new device or location mismatch |
+| ALLOW | Everything else |
 
-1. A transaction is submitted to the FastAPI endpoint.
-2. FastAPI validates the input and publishes the event to Kafka.
-3. A Kafka consumer processes the transaction and prepares the required model features.
-4. The fraud classifier, scenario classifier, and anomaly detector generate their respective outputs.
-5. The risk engine evaluates the results and produces a final decision: `ALLOW`, `REVIEW`, or `BLOCK`.
-6. Transaction details and risk assessments are stored in SQLite and displayed on the Streamlit dashboard.
-7. Evidently AI monitors production data for potential distribution shifts.
+The fraud score is not a calibrated probability.
 
-## Technology Stack
+## Data
 
-**Languages:** Python, SQL
+The generator simulates user habits and fraud behaviour with a fixed random seed. It was written with AI assistance.
 
-**Machine Learning:** XGBoost, Isolation Forest, scikit-learn, pandas, NumPy, Seaborn, Matplotlib
+| File | Rows | Period | Fraud rate |
+|---|---|---|---|
+| Training | 100,000 | January to June 2025 | 3.5% |
+| Test | 10,000 | 1 July to 15 August 2025 | 3.5% |
 
-**Streaming and APIs:** Apache Kafka, FastAPI
+The test file uses different users, merchants and devices. Some fraud is deliberately made to look like normal activity.
 
-**Storage and Dashboard:** SQLite, Streamlit
+## Key findings
 
-**Monitoring:** Evidently AI
+- **XGBoost reached a PR-AUC of 0.58** on a time-based split. A random model would score about 0.03.
+- **Isolation Forest scored 0.33** and was not used in the application.
+- **ID columns were dropped.** Target-encoded merchant and device IDs raised PR-AUC to 0.63, but the gain was not expected to hold for unseen IDs.
+- **SHAP:** amount was the strongest feature, followed by time since the last transaction, merchant category, new device and amount compared with the user's average.
 
-**Deployment and Automation:** Docker, Docker Compose, GitHub Actions
+## Technology stack
+
+| Area | Tools |
+|---|---|
+| Language | Python |
+| Data and modelling | pandas, NumPy, scikit-learn, XGBoost, SHAP |
+| Streaming | Apache Kafka (kafka-python) |
+| API | FastAPI |
+| Storage | SQLite |
+| Dashboard | Streamlit, Plotly |
+| Monitoring | Evidently |
+| Deployment | Docker, Docker Compose |
 
 ## Getting Started
 
@@ -56,65 +81,60 @@ The platform also includes a Streamlit dashboard for monitoring transaction acti
 * Docker and Docker Compose (for containerized execution)
 * Git
 
-### Installation
+## Installation
 
-Clone the repository:
+**Requirements:** Python 3.11 and Docker.
 
 ```bash
 git clone https://github.com/cosmicurvy/RiskLens.git
-cd https://github.com/cosmicurvy/RiskLens.git
+cd RiskLens
 ```
 
-Create and activate a virtual environment:
+### Option 1: Docker
 
 ```bash
-python -m venv fraud
+docker compose --profile app up --build
 ```
 
-On macOS or Linux:
+- Dashboard: http://localhost:8501
+- API docs: http://localhost:8000/docs
 
-```bash
-source fraud/bin/activate
-```
-
-Install the dependencies:
+Once the consumer is running, send test transactions from your computer:
 
 ```bash
 pip install -r requirements.txt
+python -m streaming.producer
 ```
 
-Configure the Kafka bootstrap server and any required environment variables for your local setup.
-
-### Running the Application
-
-Start Kafka and ensure the `transactions` topic is available.
-
-Start the FastAPI application:
+Create a drift report:
 
 ```bash
-uvicorn api:app --reload
+docker compose run --rm monitoring
 ```
 
-Start the Kafka consumer in a separate terminal using your project's consumer module.
-
-Launch the Streamlit dashboard:
+### Option 2: Run locally
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+docker compose up -d           # Kafka only
+```
+
+Then run each in a separate terminal, from the project folder:
+
+```bash
+python -m streaming.consumer
 streamlit run dashboard/streamlit_app.py
+uvicorn api:app --port 8000
+python -m streaming.producer
 ```
-
-The FastAPI interactive documentation is available at:
-
-`http://127.0.0.1:8000/docs`
-
-The Streamlit dashboard is typically available at:
-
-`http://localhost:8501`
-
-**Note:** Run these commands from the appropriate project directory. If using Docker Compose, use the service configuration and Kafka address appropriate to the Docker network.
 
 ## Limitations
 
-* The transaction data is synthetic and does not establish real-world upi fraud detection data.
-* The risk engine uses configurable thresholds that require calibration and validation before real-world deployment.
-* Production use would require additional security, access control, reliability, and operational safeguards.
+- The generator creates some shortcuts: fraud is over-represented in P2P payments, and fraudster devices are used only for fraud.
+- The models have not been validated on real data.
+- The API trusts the device and location flags sent by the caller.
+- SQLite and a single Kafka broker are suitable for a demo, not production.
+
+> **Note:** all data is synthetic. The results show how the system behaves on simulated fraud, not on real UPI transactions.

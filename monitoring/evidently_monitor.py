@@ -1,205 +1,88 @@
-import os
-import pandas as pd
-import sqlite3
-from evidently import Report, Dataset, DataDefinition
-from evidently.presets import DataDriftPreset
-from evidently.future.datasets import Dataset
+"""Data quality, drift and prediction monitoring for RiskLens.
 
-# configuration
+Run from the project folder:  python evidently_monitor.py
+"""
+import os
+import sqlite3
+
+import pandas as pd
+from evidently import DataDefinition, Dataset, Report
+from evidently.presets import DataDriftPreset
+
 DATABASE_PATH = "fraud_data.db"
 TRAINING_DATA_PATH = "data/upi_transactions.csv"
-TEST_DATA_PATH = "data/test_upi_transactions.csv"
 REPORT_DIRECTORY = "monitoring/reports"
-PRODUCTION_HOURS = 12000
+MAX_ROWS = 10_000          # latest production rows to monitor
 
-# loading the data
-train_df = pd.read_csv(TRAINING_DATA_PATH)
-reference_df = train_df.sample(n=min(10000, len(train_df)), random_state=42)
-current_df = pd.read_csv(TEST_DATA_PATH)
+NUMERIC = ["amount", "device_distinct_users_seen_so_far"]
+FLAGS = ["device_is_new_for_user", "location_mismatch"]
+CATEGORICAL = ["merchant_category", "transaction_type", "upi_app", "location"] + FLAGS
+FEATURES = NUMERIC + CATEGORICAL
 
-# features to monitor
-monitoring_columns = ["amount", "merchant_category", "transaction_type", "upi_app", "location",
-                      "device_distinct_users_seen_so_far", "device_is_new_for_user", "location_mismatch"]
-prediction_columns = ["amount", "fraud_probability", "anomaly_score", "scenario", "decision"]
 
-# create directories
-os.makedirs(REPORT_DIRECTORY, exist_ok=True)
-
-missing_columns = [col for col in monitoring_columns if col not in reference_df.columns]
-if missing_columns:
-    raise ValueError("Reference dataset is missing " 
-                     f"columns: {missing_columns}")
-
-reference_df = reference_df[monitoring_columns].copy()
-
-# function to load production data
-def load_production_data(database_path):
-    connection = sqlite3.connect(database_path,)
-
-    query = """SELECT amount, merchant_category,transaction_type, upi_app, location, device_distinct_users_seen_so_far,
-            device_is_new_for_user, location_mismatch
-            FROM raw_transactions
-            WHERE timestamp >= datetime('now', ?)
-            ORDER BY timestamp ASC"""
-
-    df = pd.read_sql(query, connection, params=(f"-{PRODUCTION_HOURS} hours",))
-    connection.close()
-    return df
-
-# function to load Prediction Data
-def load_prediction_data():
+def read_latest(table, columns):
+    """Latest MAX_ROWS rows of a table, by insertion order."""
     connection = sqlite3.connect(DATABASE_PATH)
+    try:
+        query = f"SELECT {', '.join(columns)} FROM {table} ORDER BY rowid DESC LIMIT {MAX_ROWS}"
+        return pd.read_sql(query, connection)
+    finally:
+        connection.close()
 
-    query = """SELECT
-            timestamp, transaction_id, amount, fraud_probability, anomaly_score, scenario, decision
-            FROM fraud_log
-            WHERE timestamp >= datetime(
-            'now',
-            ?)
-            ORDER BY timestamp ASC"""
 
-    df = pd.read_sql_query(query, connection, params=(f"-{PRODUCTION_HOURS} hours",))
-    connection.close()
-    return df
+def to_dataset(df):
+    df = df[FEATURES].copy()
+    for column in FLAGS:                       # True/False in CSV, 1/0 in SQLite
+        df[column] = df[column].astype(int)
+    df[CATEGORICAL] = df[CATEGORICAL].astype(str)
+    definition = DataDefinition(numerical_columns=NUMERIC, categorical_columns=CATEGORICAL)
+    return Dataset.from_pandas(df, data_definition=definition)
 
-# Validate Production Data
-def validate_production_data(production_df):
-    if production_df.empty:
-        print("No production transactions available for monitoring.")
-        return False
 
-    missing_columns = [col for col in monitoring_columns if col not in production_df.columns]
-    if missing_columns:
-        raise ValueError("Production data is missing "
-                         f"columns: {missing_columns}")
-    return True
-
-# Prepare Data Types
-def prepare_raw_data(df):
-    df = df.copy()
-    numeric_columns = ["amount", "device_distinct_users_seen_so_far", "device_is_new_for_user", "location_mismatch"]
-    for column in numeric_columns:
-        if column in df.columns:
-            df[column] = pd.to_numeric(df[column],errors="coerce")
-
-    categorical_columns = ["merchant_category", "transaction_type", "upi_app", "location"]
-
-    for column in categorical_columns:
-        if column in df.columns:
-            df[column] = df[column].astype(str)
-    return df
-
-# Data Drift Report
-def generate_data_drift_report(reference_df,production_df):
-    print("Generating data drift report...")
-
-    reference_df = prepare_raw_data(reference_df)
-    production_df = prepare_raw_data(production_df)
-
-    reference_dataset = Dataset.from_pandas(reference_df, data_definition=DataDefinition())
-    production_dataset = Dataset.from_pandas(production_df, data_definition=DataDefinition())
-
-    report = Report(metrics=[DataDriftPreset()])
-    snapshot = report.run(production_dataset, reference_dataset)
-
-    output_path = os.path.join(REPORT_DIRECTORY,"data_drift.html")
-    snapshot.save_html(output_path)
-
-    print(f"Data drift report saved to: "
-          f"{output_path}")
-
-# Prediction Distribution Monitoring
-def create_prediction_distribution_report(production_df):
-    if production_df.empty:
-        print("No prediction data available.")
-        return 
-    
-    print("Creating prediction monitoring dataset...")
-    prediction_columns = ["amount", "fraud_probability", "anomaly_score", "scenario", "decision"]
-
-    available_columns = [col for col in prediction_columns if col in production_df.columns]
-    prediction_df = production_df[available_columns].copy()
-
-    # save prediction window
-    output_csv = os.path.join(REPORT_DIRECTORY,"latest_predictions.csv")
-    prediction_df.to_csv(output_csv, index=False)
-
-    print(f"Prediction data saved to: "
-          f"{output_csv}")
-
-    # Basic monitoring statistics
-    print("\nPrediction Monitoring")
+def quality_checks(df):
+    print("\nData quality checks")
     print("-" * 50)
-    if "fraud_probability" in prediction_df:
-        print("Average fraud probability:", round(prediction_df["fraud_probability"].mean(), 4))
-        print("Maximum fraud probability:", round(prediction_df["fraud_probability"].max(), 4))
-    
-    if "anomaly_score" in prediction_df:
-        print("Average anomaly risk:", round(prediction_df["anomaly_score"].mean(), 4))
-    
-    if "decision" in prediction_df:
-        print("\nDecision distribution:")
-        print(prediction_df["decision"].value_counts(normalize=True))
-    
-    if "scenario" in prediction_df:
-        print("\nScenario distribution:")
-        print(prediction_df["scenario"].value_counts())
+    missing = df.isnull().sum()
+    print("Missing values:", missing[missing > 0].to_dict() or "none")
+    print("Duplicate transaction IDs:", df.transaction_id.duplicated().sum())
+    print("Negative amounts:", (df.amount < 0).sum())
 
-# Data Quality Checks
-def run_basic_data_quality_checks(production_df):
-    print("\nData Quality Checks")
+
+def prediction_summary():
+    df = read_latest("fraud_log", ["timestamp", "transaction_id", "amount",
+                                   "fraud_probability", "scenario", "decision"])
+    if df.empty:
+        print("\nNo predictions available.")
+        return
+    df.to_csv(os.path.join(REPORT_DIRECTORY, "latest_predictions.csv"), index=False)
+    print("\nPrediction monitoring")
     print("-" * 50)
-    print(f"Rows: {len(production_df)}")
+    print("Average fraud score:", round(df.fraud_probability.mean(), 4))
+    print("Maximum fraud score:", round(df.fraud_probability.max(), 4))
+    print(df.decision.value_counts(normalize=True).round(4).to_string())
+    print(df.scenario.value_counts().to_string())
 
-    # missing values
-    missing_values = production_df.isnull().sum()
-    missing_values = missing_values[missing_values > 0]
-    if missing_values.empty:
-        print("Missing values: None")
-    else:
-        print("Missing values:")
-        print(missing_values)
 
-    # duplicate transactions
-    if "transaction_id" in production_df:
-        duplicate_count = production_df["transaction_id"].duplicated().sum()
-        print("Duplicate transaction IDs:", duplicate_count)
-
-    # negative amounts
-    if "amount" in production_df:
-        negative_amounts = (production_df["amount"] < 0).sum()
-        print("Negative amounts:",negative_amounts)
-
-# Main
 def main():
-    print("-" * 70)
-    print("EVIDENTLY FRAUD DETECTION MONITORING")
-    print("-" * 70)
-    print(f"Monitoring window: last {PRODUCTION_HOURS} hour(s)")
+    os.makedirs(REPORT_DIRECTORY, exist_ok=True)
+    training = pd.read_csv(TRAINING_DATA_PATH)
+    reference = training.sample(n=min(MAX_ROWS, len(training)), random_state=42)
+    production = read_latest("raw_transactions", ["transaction_id"] + FEATURES)
+    print(f"Reference rows: {len(reference)} | Production rows: {len(production)}")
+    if production.empty:
+        print("No production transactions to monitor.")
+        return
 
-    print(f"\nReference rows: {len(reference_df)}")
+    quality_checks(production)
 
-    # Production raw data
-    production_df = load_production_data(DATABASE_PATH)
+    # order is (current, reference)
+    snapshot = Report([DataDriftPreset()]).run(to_dataset(production), to_dataset(reference))
+    path = os.path.join(REPORT_DIRECTORY, "data_drift.html")
+    snapshot.save_html(path)
+    print(f"\nDrift report saved to {path}")
 
-    print(f"Production rows: {len(production_df)}")
+    prediction_summary()
 
-    if not validate_production_data(production_df):
-        return 
-
-    # Data quality
-    run_basic_data_quality_checks(production_df)
-    # Data drift
-    generate_data_drift_report(reference_df=reference_df, production_df=production_df)
-    # Prediction monitoring
-    prediction_df = load_prediction_data()
-
-    create_prediction_distribution_report(prediction_df)
-
-    # Finished
-    print("\nMonitoring completed successfully.")
-    print(f"Reports available in: "
-          f"{REPORT_DIRECTORY}")
 
 if __name__ == "__main__":
     main()

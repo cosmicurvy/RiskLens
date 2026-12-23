@@ -34,6 +34,6 @@ def extract_features(data):
 
 def drop_columns(data):
     """Drop columns that are no longer needed for model training."""
-    cols_to_drop = ['transaction_id','user_id', 'timestamp', 'account_created_date']
+    cols_to_drop = ['transaction_id','user_id', 'timestamp', 'account_created_date', 'merchant_id', 'device_id']
     data.drop(columns=cols_to_drop, inplace=True)
     return data

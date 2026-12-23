@@ -52,26 +52,23 @@ def test_ingest_transaction_missing_fields():
 # testing risk_engine.py
 @pytest.fixture
 def risk_engine():
-    return UPIRiskEngine(block_threshold=0.75, review_threshold=0.35, anomaly_threshold=0.65)
+    return UPIRiskEngine(block_threshold=0.75, review_threshold=0.35)
 
 def test_risk_engine_allow(risk_engine):
     eval_result = risk_engine.evaluate(transaction_id="TXN-ALLOW",
                                        amount=500.0, fraud_prob=0.10, # Below review threshold
-                                       raw_anomaly_score=0.20, # Normal behavior 
                                        predicted_scenario="Clean")
     assert eval_result.decision == Decision.ALLOW
 
 def test_risk_engine_review(risk_engine):
     eval_result = risk_engine.evaluate(transaction_id="TXN-REVIEW",
                                        amount=1000.0, fraud_prob=0.45, # between 0.35 to 0.75
-                                       raw_anomaly_score=0.10, 
                                        predicted_scenario="Suspicious Velocity")
     assert eval_result.decision == Decision.REVIEW
 
 def test_risk_engine_block(risk_engine):
     eval_result = risk_engine.evaluate(transaction_id="TXN-ALLOW",
                                        amount=50000.0, fraud_prob=0.85, # exceeds 0.35 block threshold
-                                       raw_anomaly_score=0.40, 
                                        predicted_scenario="Account Takeover")
     assert eval_result.decision == Decision.BLOCK
 
@@ -85,9 +82,18 @@ def test_drop_columns():
     df = pd.DataFrame({
         "transaction_id": ["T1"],
         "user_id": ["U1"],
+        "merchant_id": "M434",
+        "merchant_category": "Retail",
         "timestamp": ["2026-09-29"],
-        "account_created_date": ["2026-01-01"],
-        "amount": [500]
+        "amount": [250],
+        "transaction_type": "P2P",
+        "upi_app": "GPay",
+        "device_id": "DEV-455",
+        "device_is_new_for_user": 0,
+        "device_distinct_users_seen_so_far": 3,
+        "location": "Delhi",
+        "location_mismatch": 0,
+        "account_created_date": ["2026-01-01"]
     })
 
     df_clean = drop_columns(df.copy())

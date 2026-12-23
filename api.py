@@ -1,4 +1,4 @@
-from fastapi import FastAPI, BackgroundTasks
+from fastapi import FastAPI, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
 from kafka import KafkaProducer
 import json
@@ -40,20 +40,19 @@ def push_to_kafka(topic: str, data: dict):
         producer.send(topic, value=data)
         producer.flush()
     else:
-        print("Kafka producer not initialized.")
+        print("Kafka producer not initialized.") 
 
 @app.post("/api/transactions")
-async def ingest_transaction(event: TransactionEvent, background_tasks: BackgroundTasks):
-    """Recieves a live transaction, validates its data types and queues it in Kafka."""
-    event_dict = event.model_dump()
-    # push to Kafka asynchronously
-    background_tasks.add_task(push_to_kafka, 'transactions', event_dict)
-    
-    return {"status": "success",
-            "message": "Transaction queued for fraud analysis.",
-            "transaction_id": event_dict["transaction_id"]}  
+def ingest_transaction(event: TransactionEvent):
+    if producer is None:
+        raise HTTPException(503, "Kafka is unavailable")
+    try:
+        producer.send("transactions", value=event.model_dump()).get(timeout=10)
+    except Exception:
+        raise HTTPException(503, "Could not queue the transaction")
+    return {"status": "success", "transaction_id": event.transaction_id}
 
-    
+
 @app.get("/health")
 async def health_check():
     return {"status": "active", 
