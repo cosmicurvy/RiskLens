@@ -5,7 +5,7 @@
 RiskLens scores UPI transactions as they arrive and returns one of three decisions: **ALLOW**, **REVIEW** or **BLOCK**. It covers the path from data generation and model training to streaming, an API, a live dashboard and drift monitoring.
 
 ## Here is the demo of RiskLens Dashboard
-https://github.com/user-attachments/assets/0deffa6c-4859-4e9e-bd49-dd2a67a1b936
+https://github.com/user-attachments/assets/61f957b6-0df8-426b-8c27-eff72f3db00a
 
 ## Key features
 
