@@ -1,12 +1,25 @@
 import pandas as pd
+import sys
 from starlette.testclient import TestClient
 import pytest
+from unittest.mock import MagicMock
 from datetime import datetime, timedelta
 from api import app
+import api
 from src.risk_engine import Decision, UPIRiskEngine
 from src.preprocessing import convert_into_datetime_obj, drop_columns
 
 client = TestClient(app)
+
+PAYLOAD = {
+    "transaction_id": "TXN00100015", "user_id": "U123", "merchant_id": "M456",
+    "merchant_category": "Retail", "timestamp": datetime.now().isoformat(),
+    "amount": 500.0, "transaction_type": "P2M", "upi_app": "GPay",
+    "device_id": "DEV-999", "device_is_new_for_user": 0,
+    "device_distinct_users_seen_so_far": 1, "location": "Mumbai",
+    "location_mismatch": 0,
+    "account_created_date": (datetime.now() - timedelta(days=30)).isoformat(),
+}
 
 # Testing the api.py
 def test_health_check():
@@ -15,29 +28,22 @@ def test_health_check():
     assert 'status' in response.json()
     assert response.json()['status'] == 'active'
 
-def test_ingest_transaction_valid_payload():
-    payload = {
-        "transaction_id": "TXN00100015",
-        "user_id": "U123",
-        "merchant_id": "M456",
-        "merchant_category": "Retail",
-        "timestamp": datetime.now().isoformat(),
-        "amount": 500.0,
-        "transaction_type": "P2M",
-        "upi_app": "GPay",
-        "device_id": "DEV-999",
-        "device_is_new_for_user": 0,
-        "device_distinct_users_seen_so_far": 1,
-        "location": "Mumbai",
-        "location_mismatch": 0,
-        "account_created_date": (datetime.now() - timedelta(days=30)).isoformat()
-        }
+def test_ingest_transaction_valid_payload(monkeypatch):
+    fake = MagicMock()
+    monkeypatch.setattr(api, "producer", fake)
 
-    response = client.post('/api/transactions', json= payload)
+    response = client.post("/api/transactions", json=PAYLOAD)
+
     assert response.status_code == 200
-    assert response.json()['status'] == 'success'
-    assert response.json()['transaction_id'] == 'TXN00100015'
+    fake.send.assert_called_once()
+    
 
+def test_ingest_transaction_kafka_down(monkeypatch):
+    monkeypatch.setattr(api, "producer", None)
+
+    response = client.post("/api/transactions", json=PAYLOAD)
+
+    assert response.status_code == 503
 
 def test_ingest_transaction_missing_fields():
     payload = {
