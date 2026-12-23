@@ -1,4 +1,4 @@
-# RiskLens: Real-Time UPI Fraud Monitoring Platform 
+# RiskLens: Real-Time UPI Fraud Detection & Risk Analytics Platform
 
 ## Overview
 
