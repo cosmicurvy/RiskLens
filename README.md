@@ -35,8 +35,8 @@ Producer / API → Kafka → Consumer → Features → Models → Risk engine
 
 | Decision | Rule |
 |---|---|
-| BLOCK | Fraud score ≥ 0.75 |
-| REVIEW | Fraud score ≥ 0.35, or an amount ≥ ₹25,000 with a new device or location mismatch |
+| BLOCK | Fraud score ≥ 0.554 |
+| REVIEW | Fraud score ≥ 0.101, or an amount ≥ ₹25,000 with a new device or location mismatch |
 | ALLOW | Everything else |
 
 The fraud score is not a calibrated probability.
@@ -54,9 +54,12 @@ The test file uses different users, merchants and devices. Some fraud is deliber
 
 ## Key findings
 
-- **XGBoost reached a PR-AUC of 0.58** on a time-based split. A random model would score about 0.03.
-- **Isolation Forest scored 0.33** and was not used in the application.
-- **ID columns were dropped.** Target-encoded merchant and device IDs raised PR-AUC to 0.63, but the gain was not expected to hold for unseen IDs.
+- **XGBoost reached a PR-AUC of 0.57** (ROC-AUC 0.91) on a separate test file with new users and a later period. A random model would score about 0.035 PR-AUC.
+- **The thresholds caught 71% of fraud** (review or block, score ≥ 0.101) while flagging 6.6% of transactions.
+- **74% of blocked transactions were fraud** (score ≥ 0.554), with 38% of all fraud blocked automatically.
+- **Consistent features matter.** A mismatch between the training and inference feature code dropped test PR-AUC to 0.35. Matching them restored it to 0.57.
+- **Isolation Forest was not used.** It scored 0.32 PR-AUC on the June holdout, against 0.58 for the XGBoost model at that stage.
+- **ID columns were dropped.** In an earlier experiment, target-encoded merchant and device IDs raised June PR-AUC from 0.58 to 0.63, but the gain was not expected to hold for unseen IDs.
 - **SHAP:** amount was the strongest feature, followed by time since the last transaction, merchant category, new device and amount compared with the user's average.
 
 ## Technology stack

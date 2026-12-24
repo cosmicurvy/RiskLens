@@ -77,7 +77,7 @@ except Exception as e:
     raise SystemExit(1)
 
 # Initialize Risk engine
-risk_engine = UPIRiskEngine(block_threshold=0.75, review_threshold=0.35, high_amount_threshold=25000)
+risk_engine = UPIRiskEngine(block_threshold=0.554, review_threshold=0.101, high_amount_threshold=25000)
 print("Risk engine initialized.")
 
 # Kafka Consumer

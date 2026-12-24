@@ -64,6 +64,7 @@ services:
     command: python -m monitoring.evidently_monitor
     volumes:
       - db_data:/app/db
+      - ./data:/app/data:ro
       - ./monitoring/reports:/app/monitoring/reports
 
 volumes:

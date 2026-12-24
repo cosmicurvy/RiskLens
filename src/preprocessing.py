@@ -6,30 +6,32 @@ def convert_into_datetime_obj(data, feature):
     data[feature] = pd.to_datetime(data[feature])
     return data[feature]
 
+def extract_features(raw):
+    df = raw.copy()
+    for c in ['timestamp', 'account_created_date']:
+        df[c] = pd.to_datetime(df[c])
+    df = df.sort_values(['user_id', 'timestamp']).reset_index(drop=True)
 
-def extract_features(data):
-    """Extract features from the existing columns"""
-   
-    if all(col in data.columns for col in ['timestamp', 'user_id', 'amount']):
-        # time-based features
-        data['trans_hour'] = data['timestamp'].dt.hour
-        data['day_of_week'] = data['timestamp'].dt.day_of_week
-        data['is_night_trans'] = ((data['trans_hour'] >= 19) | (data['trans_hour'] < 6)).astype(int)
-        data['account_age_days'] = (data['timestamp'].dt.normalize() - data['account_created_date'].dt.normalize()).dt.days
-        # amount-based features
-        data['user_avg_amt'] = data.groupby('user_id')['amount'].transform(lambda x: x.expanding().mean().shift(1)).fillna(0)
-        data['amt_to_avg_ratio'] = np.where(data['user_avg_amt'] > 0, data['amount'] / data['user_avg_amt'], 1.0)
-        data['is_high_amount'] = (data['amount'] > data['user_avg_amt'] * 2).astype(int)
+    df['trans_hour'] = df.timestamp.dt.hour
+    df['day_of_week'] = df.timestamp.dt.dayofweek
+    df['is_night_trans'] = ((df.trans_hour >= 19) | (df.trans_hour < 6)).astype(int)
+    df['account_age_days'] = (df.timestamp.dt.normalize() - df.account_created_date).dt.days
 
-        df_time = data.set_index('timestamp')
+    df['user_avg_amt'] = df.groupby('user_id').amount.transform(
+        lambda x: x.expanding().mean().shift(1)).fillna(0)
+    df['amt_to_avg_ratio'] = np.where(df.user_avg_amt > 0, df.amount / df.user_avg_amt, 1.0)
+    df['is_high_amount'] = (df.amount > df.user_avg_amt * 2).astype(int)
 
-        data['user_trans_count_1h'] = df_time.groupby('user_id')['amount'].rolling('1h', closed='left').count().fillna(0).values
-        data['user_trans_count_5min'] = df_time.groupby('user_id')['amount'].rolling('5min', closed='left').count().fillna(0).values
-        data['user_trans_sum_1h'] = df_time.groupby('user_id')['amount'].rolling('1h', closed='left').sum().fillna(0).values
+    g = df.set_index('timestamp').groupby('user_id')['amount']
+    df['user_trans_count_1h'] = g.rolling('1h', closed='left').count().fillna(0).values
+    df['user_trans_count_5min'] = g.rolling('5min', closed='left').count().fillna(0).values
+    df['user_trans_sum_1h'] = g.rolling('1h', closed='left').sum().fillna(0).values
 
-        data['time_since_last_min'] = (data.groupby('user_id')['timestamp'].diff().dt.total_seconds() / 60.0).fillna(0)
-
-        return data
+    for c in ['device_is_new_for_user', 'location_mismatch']:
+        df[c] = df[c].astype(int)
+    df['time_since_last_min'] = (df.groupby('user_id').timestamp.diff()
+                                 .dt.total_seconds() / 60).fillna(0)
+    return df
 
 
 def drop_columns(data):

@@ -34,10 +34,9 @@ class RiskEvaluation:
     predicted_scenario: str
     triggers: List[str]
     action_notes: str
-
-
+    
 class UPIRiskEngine:
-    def __init__(self, block_threshold: float = 0.75, review_threshold: float = 0.35,
+    def __init__(self, block_threshold: float = 0.554, review_threshold: float = 0.101,
                  high_amount_threshold: float = 25000.0):
         if not 0 <= review_threshold < block_threshold <= 1:
             raise ValueError("Need 0 <= review_threshold < block_threshold <= 1.")
